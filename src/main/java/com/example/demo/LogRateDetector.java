@@ -1,12 +1,7 @@
 package com.example.demo;
 
-import java.util.ArrayDeque;
-import java.util.Deque;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
+import java.util.stream.Collectors;
 
 /**
  * Detects users who hit the same endpoint more than K times within a rolling,
@@ -57,5 +52,114 @@ public class LogRateDetector {
         }
 
         return flagged.stream().sorted().toList();
+    }
+
+    public static int countAlertEvents(List<Integer> timestamps, int windowSeconds, int threshold) {
+        if (timestamps == null || timestamps.isEmpty())  {
+            return 0;
+        }
+        if (timestamps.size() > 100000) {
+            throw new IllegalArgumentException("Timestamps list size must be between 0 and 10^5");
+        }
+        if (threshold < 0 || threshold > 100000 ) {
+            throw new IllegalArgumentException("Threshold must be between 0 and 10^5");
+        }
+        if (windowSeconds < 0 || windowSeconds > 1000000000) {
+            throw new IllegalArgumentException("Window seconds must be between 0 and 10^9");
+        }
+        int count = 0;
+        final Deque<Integer> window = new ArrayDeque<>();
+        List<Integer> identicalTimestamps = new ArrayList<>();
+        for (int i = 0; i < timestamps.size(); i++) {
+            Integer timestamp = timestamps.get(i);
+            // validate timestamp is within the allowed range and not null
+            if (timestamp == null) {
+                continue;
+            }
+            if (timestamp < 0 || timestamp > 1000000000) {
+                throw new IllegalArgumentException("Timestamp at index " + i + " must be between 0 and 10^9");
+            }
+            // aggregate consecutive identical timestamps to avoid double counting
+            if (identicalTimestamps.isEmpty() || identicalTimestamps.get(0).equals(timestamp)) {
+                identicalTimestamps.add(timestamp);
+            } else {
+                identicalTimestamps.clear();
+                identicalTimestamps.add(timestamp);
+            }
+            // skip processing if the next timestamp is identical to the current one
+            if ( i < timestamps.size() - 1 && timestamp.equals(timestamps.get(i + 1))) {
+                continue;
+            }
+            window.addAll(identicalTimestamps);
+            // Logic to count alert events based on the given timestamps, windowSeconds, and threshold
+            long timestampInWindow = (long) timestamp - windowSeconds;
+            while (!window.isEmpty() && window.peekFirst() < timestampInWindow) {
+                window.pollFirst();
+            }
+            if (window.size() > threshold) {
+                count = count + identicalTimestamps.size();
+            }
+        }
+        return count; // Placeholder for the countAlertEvents method implementation
+    }
+
+    /**
+     *
+     * @param logs
+     * @param maxAvgLatency
+     * @return
+     */
+    public static List<String> findUnhealthyServices(List<String> logs, int maxAvgLatency) {
+        if (logs == null || logs.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return logs.stream()
+                .filter(log -> log != null && !log.isEmpty())
+                .map(log -> log.split(" "))
+                .filter(parts -> parts.length == 3)
+                .map(parts -> {
+                    try {
+                        return new Log(parts[0], Integer.parseInt(parts[1]), Long.parseLong(parts[2]));
+                    } catch (NumberFormatException e) {
+                        return null;
+                    }
+                }).filter(Objects::nonNull)
+                .collect(Collectors.groupingBy(Log::serviceName, Collectors.toList()))
+                .entrySet().stream()
+                .map(entry -> {
+                    List<Log> serviceLogList = entry.getValue();
+                    return new ServiceStats(entry.getKey(),
+                            (int) serviceLogList.stream().filter(log -> log.statusCode() >= 500).count(),
+                            serviceLogList.stream().mapToLong(Log::latencyMs).sum(), serviceLogList.size());
+                })
+                .filter(serviceStats -> serviceStats.errorCount() >= 2 || serviceStats.totalLatency() > (long) maxAvgLatency * serviceStats.count())
+                .sorted(Comparator.comparingInt(ServiceStats::errorCount).reversed().thenComparing(ServiceStats::serviceName))
+                .map(ServiceStats::serviceName).collect(Collectors.toList());
+    }
+
+    private static record Log(String serviceName, int statusCode, long latencyMs) {};
+
+    private static record ServiceStats(String serviceName, int errorCount, long totalLatency, int count) {};
+
+    public static void main(String[] args) {
+        testFindUnhealthyServices();
+    }
+
+    public static void testFindUnhealthyServices()  {
+        // Test case 1
+        List<String> logs1 = List.of(
+                "auth-service 200 40",
+                "auth-service 500 60",
+                "auth-service 502 50",
+                "billing-service 200 150",
+                "billing-service 200 170",
+                "search-service 503 80",
+                "search-service 200 20");
+        int maxAvgLatency1 = 100;
+        if (List.of("auth-service", "billing-service").equals(findUnhealthyServices(logs1, maxAvgLatency1))) {
+            System.out.println("Test case 1 passed.");
+        } else {
+            System.out.println("Test case 1 failed.");
+        }
     }
 }
