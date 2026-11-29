@@ -14,11 +14,6 @@ public class DeploymentsByService {
      * that have a duration greater than to minDurationSec.
      * • Pages are 1-indexed (page = 1, 2, ..., total_pages).
      * • total_pages may be 0 or data may be empty [].
-     * @param client
-     * @param environment
-     * @param minDurationSec
-     * @return
-     * @throws Exception
      */
     public static Map<String, Integer> getFailedDeploymentsByService(
             DeploymentApiClient client,
